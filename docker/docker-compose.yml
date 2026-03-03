@@ -1,0 +1,272 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# Enterprise Observability Stack — B2B E-Commerce
+# ══════════════════════════════════════════════════════════════════════════════
+#
+#  Kibana       → http://localhost:5601
+#  Elasticsearch→ http://localhost:9200
+#  Grafana      → http://localhost:3000  (admin / admin)
+#  Prometheus   → http://localhost:9090
+#
+#  Başlat : docker compose -f docker/docker-compose.yml up -d
+#  Durdur : docker compose -f docker/docker-compose.yml down
+#  Sil    : docker compose -f docker/docker-compose.yml down -v
+# ══════════════════════════════════════════════════════════════════════════════
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ELASTICSEARCH — JSON Log İndeksleme Motoru
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # Neden Elasticsearch?
+  # Laravel JSON loglarımız her satırda bir JSON object.
+  # ES bu JSON'ları parse edip her field'ı indeksler.
+  # Sonuç: "correlation_id:abc-123 AND level:error" gibi sorgular ms'de döner.
+  #
+  # single-node: development için yeterli, 3-node cluster production için
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: obs_elasticsearch
+    restart: unless-stopped
+    environment:
+      - node.name=es-node-1
+      - cluster.name=laravel-observability
+      - discovery.type=single-node
+      # Security'yi dev'de kapat — production'da açılmalı (xpack.security.enabled=true)
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      # JVM heap: makinenin 1/4'ü ideal, min 512m
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      # Bootstrap check bypass — Docker'da gerekli
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    networks:
+      - observability
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # KIBANA — Log Görselleştirme Arayüzü
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # Kibana, Elasticsearch'teki logları görselleştirir.
+  # Discover: gerçek zamanlı log akışı + full-text arama
+  # Dashboard: önceden hazırladığımız paneller
+  # Lens: drag-drop ile yeni görselleştirme
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: obs_kibana
+    restart: unless-stopped
+    environment:
+      # Fleet agent gerekmiyor — dev ortamında kapat
+      - XPACK_FLEET_ENABLED=false
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=a7a6311933d3503b89bc2dbc36572c33a6c10925682e591bffcab6911c06786d
+    volumes:
+      - ./kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+    ports:
+      - "5601:5601"
+    networks:
+      - observability
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status | grep -q 'available' || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # FILEBEAT — Log Dosyası → Elasticsearch Köprüsü
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # Filebeat, storage/logs/*.log dosyalarını tail -f gibi okur.
+  # Her satırı JSON parse eder ve Elasticsearch'e gönderir.
+  #
+  # Neden Logstash değil?
+  # Logstash güçlü ama 1-2GB RAM ister.
+  # Filebeat hafif (~50MB), direkt ES'e yazabilir.
+  # Basit transform için Filebeat processors yeterli.
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.17.0
+    container_name: obs_filebeat
+    restart: unless-stopped
+    user: root  # log dosyalarını okumak için
+    volumes:
+      # Laravel log dosyaları (host → container)
+      - ../storage/logs:/var/log/laravel:ro
+      # Filebeat konfigürasyonu
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      # Filebeat state — container restart'ta kaldığı yerden devam et
+      - filebeat_data:/usr/share/filebeat/data
+    networks:
+      - observability
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    command: filebeat -e --strict.perms=false
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # PROMETHEUS — Time-Series Metrics Veritabanı
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # Prometheus, MetricsCollector'ın ürettiği logları okumak yerine
+  # /metrics endpoint'ini scrape eder.
+  #
+  # Şu an elimizde log-based metrics var.
+  # Prometheus için mtail veya json_exporter gibi araçlar
+  # log satırlarından metric üretebilir.
+  # Ama daha kolay yol: Laravel'e /metrics endpoint eklemek.
+  # (Yön E olarak sonraya bıraktık — şimdilik node_exporter ile host metrikleri)
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: obs_prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9090:9090"
+    networks:
+      - observability
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NODE EXPORTER — Host Sistem Metrikleri
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # CPU, RAM, disk, network kullanımını Prometheus'a verir.
+  # "Uygulama yavaşladı" → "aynı anda disk I/O spike" bağlantısını kurar.
+  node_exporter:
+    image: prom/node-exporter:v1.9.0
+    container_name: obs_node_exporter
+    # NOTE: pid:host and /:/host mount are Linux-only features.
+    # On Docker Desktop (macOS/Windows) we run without them — node_exporter
+    # will still expose its own process metrics inside the container VM.
+    command:
+      - '--no-collector.filesystem'
+      - '--no-collector.mountstats'
+      - '--no-collector.nfs'
+      - '--no-collector.nfsd'
+    ports:
+      - "9100:9100"
+    networks:
+      - observability
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # GRAFANA — Unified Dashboard (Metrics + Logs)
+  # ────────────────────────────────────────────────────────────────────────────
+  #
+  # Grafana hem Prometheus (metrics) hem Elasticsearch (logs) datasource'u
+  # destekler. Tek dashboard'da:
+  #   - HTTP error rate (Prometheus)
+  #   - Response time p95 (Elasticsearch aggregation)
+  #   - Queue job failure count (Elasticsearch)
+  #   - CPU/RAM (node_exporter → Prometheus)
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: obs_grafana
+    restart: unless-stopped
+    environment:
+      # Default admin credentials — production'da değiştir
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      # Anonymous erişim — dev'de kolaylık için
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      # Telemetry kapat
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      # Otomatik datasource provisioning
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      # Otomatik dashboard provisioning
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    ports:
+      - "3000:3000"
+    networks:
+      - observability
+    depends_on:
+      - prometheus
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # MYSQL 8 — Ana Veritabanı
+  # ────────────────────────────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: b2b_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: b2b_ecommerce
+      MYSQL_USER: laravel
+      MYSQL_PASSWORD: secret
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "33060:3306"
+    networks:
+      - observability
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "laravel", "-psecret"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # REDIS — Queue + Cache + Session
+  # ────────────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: b2b_redis
+    command: redis-server --appendonly yes --requirepass secret
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - observability
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "secret", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+# ── Named Volumes — docker compose down -v ile silinir ─────────────────────────
+volumes:
+  es_data:
+    driver: local
+  filebeat_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+
+# ── Dedicated Network ────────────────────────────────────────────────────────
+networks:
+  observability:
+    driver: bridge

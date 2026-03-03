@@ -1,0 +1,69 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# Filebeat 8.17 — Laravel JSON Logs → Elasticsearch
+# ══════════════════════════════════════════════════════════════════════════════
+filebeat.inputs:
+  - type: log
+    id: laravel-json-logs
+    enabled: true
+    paths:
+      - /var/log/laravel/laravel-*.log
+    # Her satır bağımsız bir JSON nesnesi — log input için json.* kullan
+    json.keys_under_root: true
+    json.overwrite_keys: true
+    json.message_key: message
+    json.add_error_key: false
+    tags: ["laravel", "application"]
+    fields:
+      log_source: laravel
+      environment: local
+    fields_under_root: true
+    encoding: utf-8
+    scan_frequency: 5s
+    ignore_older: 72h
+
+# ── Processors ────────────────────────────────────────────────────────────────
+processors:
+  - timestamp:
+      field: timestamp
+      layouts:
+        - '2006-01-02T15:04:05Z07:00'
+      ignore_missing: true
+      ignore_failure: true
+
+  - convert:
+      fields:
+        - {from: "level_code", type: "integer"}
+        - {from: "unix_time",  type: "float"}
+      ignore_missing: true
+      fail_on_error: false
+
+  - drop_fields:
+      fields: ["log.offset", "log.file.path", "input", "ecs"]
+      ignore_missing: true
+
+# ── Output: Elasticsearch ─────────────────────────────────────────────────────
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  # Klasik index modu — data stream değil
+  data_stream: false
+  index: "laravel-logs-%{+yyyy.MM.dd}"
+  timeout: 30
+  bulk_max_size: 200
+
+# ── Index Template ─────────────────────────────────────────────────────────────
+# Filebeat 8.x'in otomatik template kurulumu KAPALI —
+# Filebeat'in kendi template'i data_stream:{} bloğu içerdiğinden ES'i
+# data stream moduna zorlar. Bunun yerine template'i manuel önceden yükleyeceğiz.
+setup.template.enabled: false
+
+# ILM + data stream KAPALI — dev single-node ortamı için klasik index kullan
+setup.ilm.enabled: false
+setup.ilm.check_exists: false
+
+# ── Kibana ─────────────────────────────────────────────────────────────────────
+setup.kibana:
+  host: "http://kibana:5601"
+
+# ── Logging ────────────────────────────────────────────────────────────────────
+logging.level: warning
+logging.to_files: false

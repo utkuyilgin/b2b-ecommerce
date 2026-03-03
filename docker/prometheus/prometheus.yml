@@ -1,0 +1,90 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# Prometheus Konfigürasyonu
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Prometheus "scrape" modeli ile çalışır:
+#   Servis → /metrics endpoint'ini açar
+#   Prometheus → her 15 saniyede bir o endpoint'i çeker
+#   Çekilen veri → time-series veritabanına yazar
+#
+# Şu an scrapledeğimiz servisler:
+#   1. prometheus (kendisi) — meta-metrics
+#   2. node_exporter       — host CPU/RAM/disk/network
+#
+# Sonraki adımda (Yön E) Laravel /metrics endpoint'i eklenince:
+#   3. laravel_app         — http_request_total, db_query_duration_seconds vb.
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Alert rule dosyaları — production'da alert_rules.yml ile enable edilir
+# rule_files:
+#   - "/etc/prometheus/alert_rules.yml"
+
+global:
+  # Tüm servisler için default scrape aralığı
+  scrape_interval: 15s
+
+  # Scrape timeout — 15s'den az olmalı
+  scrape_timeout: 10s
+
+  # Evaluation aralığı — alert rule'lar bu sıklıkla değerlendirilir
+  evaluation_interval: 15s
+
+  # Tüm metric'lere eklenen ortak label'lar
+  # Grafana'da "job" label'ına göre filtreleme yapılabilir
+  external_labels:
+    environment: 'local'
+    project: 'laravel-seniorlevel'
+
+# ── Scrape Hedefleri ────────────────────────────────────────────────────────
+
+scrape_configs:
+
+  # ── Prometheus'un Kendisi ─────────────────────────────────────────────────
+  # Prometheus'un kendi sağlık durumu ve performance metrikleri
+  # http://localhost:9090/metrics
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # ── Node Exporter — Host Metrikleri ──────────────────────────────────────
+  # CPU kullanımı, RAM, disk, network I/O
+  # Grafana'da: "Uygulama yavaş → disk I/O yüksek mi?" sorusunu cevaplar
+  #
+  # Önemli metrikler:
+  #   node_cpu_seconds_total          → CPU kullanım oranı
+  #   node_memory_MemAvailable_bytes  → Kullanılabilir RAM
+  #   node_disk_io_time_seconds_total → Disk I/O latency
+  #   node_network_receive_bytes_total → Network trafik
+  - job_name: 'node_exporter'
+    static_configs:
+      - targets: ['node_exporter:9100']
+        labels:
+          service: 'host'
+
+  # ── Laravel Application ───────────────────────────────────────────────────
+  # Scrapes the /metrics endpoint exposed by MetricsController.
+  # host.docker.internal resolves to the macOS host from inside Docker.
+  # MAMP runs on port 8888 by default; adjust if using php artisan serve (8000).
+  #
+  # Metrics available:
+  #   laravel_http_requests_total          → RED: rate + error rate
+  #   laravel_http_request_duration_ms_*   → RED: p50/p95/p99 duration
+  #   laravel_db_query_duration_ms_*       → DB query latency histogram
+  #   laravel_db_slow_queries_total        → Slow query count
+  #   laravel_queue_jobs_total             → Jobs by status
+  #   laravel_queue_depth                  → Queue backlog (USE: saturation)
+  #   laravel_circuit_breaker_state        → Circuit breaker state gauge
+  #   laravel_circuit_breaker_calls_total  → Call outcomes
+  #   laravel_exceptions_total             → Exceptions by class
+  #   laravel_cache_hits_total             → Cache hit counter
+  #   laravel_cache_misses_total           → Cache miss counter
+  - job_name: 'laravel_app'
+    static_configs:
+      - targets: ['host.docker.internal:8888']
+        labels:
+          service: 'laravel'
+    metrics_path: '/api/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s

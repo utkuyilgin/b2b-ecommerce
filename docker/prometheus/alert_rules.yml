@@ -1,0 +1,310 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# Prometheus Alert Rules — Laravel Observability Stack
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Bu dosya prometheus.yml'de "rule_files" ile yüklenir.
+# Alertmanager olmadan Prometheus alert'leri "PENDING" → "FIRING" olarak
+# işaretler. Alertmanager entegre edilince Slack/PagerDuty'ye gönderilir.
+#
+# Severity seviyeleri:
+#   critical  → Hemen müdahale gerekli (1 dakika içinde)
+#   warning   → Yakında incelenmeli (15 dakika içinde)
+#   info      → Bilgi amaçlı
+#
+# Kullanım:
+#   docker exec obs_prometheus promtool check rules /etc/prometheus/alert_rules.yml
+# ══════════════════════════════════════════════════════════════════════════════
+
+groups:
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # HOST INFRASTRUCTURE ALERTS
+  # Node Exporter metrikleri — CPU, RAM, Disk
+  # ════════════════════════════════════════════════════════════════════════════
+  - name: infrastructure
+    interval: 30s  # Bu grup için override — daha sık kontrol
+
+    rules:
+
+      # ── CPU Aşırı Yük ──────────────────────────────────────────────────────
+      # 5 dakika boyunca CPU kullanımı %85'i aşarsa uyar
+      # PHP-FPM process sayısını artırmak gerekebilir
+      - alert: HighCPUUsage
+        expr: |
+          100 - (
+            avg by (instance) (
+              rate(node_cpu_seconds_total{mode="idle"}[5m])
+            ) * 100
+          ) > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Yüksek CPU kullanımı — {{ $labels.instance }}"
+          description: |
+            Instance {{ $labels.instance }} üzerinde CPU kullanımı
+            son 5 dakikadır %{{ printf "%.1f" $value }} seviyesinde.
+            Eşik: %85
+          runbook: "https://wiki.internal/runbooks/high-cpu"
+
+      # ── Kritik CPU Aşırı Yük ──────────────────────────────────────────────
+      - alert: CriticalCPUUsage
+        expr: |
+          100 - (
+            avg by (instance) (
+              rate(node_cpu_seconds_total{mode="idle"}[5m])
+            ) * 100
+          ) > 95
+        for: 2m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "KRİTİK: CPU %95+ — {{ $labels.instance }}"
+          description: |
+            Instance {{ $labels.instance }} üzerinde CPU kullanımı
+            son 2 dakikadır %{{ printf "%.1f" $value }} seviyesinde.
+            Uygulama yanıt veremiyor olabilir.
+
+      # ── Düşük Bellek ──────────────────────────────────────────────────────
+      # Kullanılabilir RAM %10'un altına düşerse uyar
+      - alert: LowMemoryAvailable
+        expr: |
+          (
+            node_memory_MemAvailable_bytes /
+            node_memory_MemTotal_bytes
+          ) * 100 < 10
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Düşük bellek — {{ $labels.instance }}"
+          description: |
+            Instance {{ $labels.instance }} üzerinde kullanılabilir RAM
+            %{{ printf "%.1f" $value }} seviyesine düştü.
+            OOM killer riski var.
+
+      # ── Kritik Bellek ─────────────────────────────────────────────────────
+      - alert: CriticalMemoryAvailable
+        expr: |
+          (
+            node_memory_MemAvailable_bytes /
+            node_memory_MemTotal_bytes
+          ) * 100 < 5
+        for: 2m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "KRİTİK: Bellek %5'in altında — {{ $labels.instance }}"
+          description: |
+            Instance {{ $labels.instance }} üzerinde kullanılabilir RAM
+            %{{ printf "%.1f" $value }} seviyesine düştü.
+            Sistem kilitlenebilir veya OOM kill başlayabilir.
+
+      # ── Disk Doluluk ──────────────────────────────────────────────────────
+      # Ana disk %85 dolduğunda uyar (log dosyaları büyük olabilir)
+      - alert: DiskSpaceWarning
+        expr: |
+          (
+            node_filesystem_avail_bytes{mountpoint="/", fstype!="tmpfs"} /
+            node_filesystem_size_bytes{mountpoint="/", fstype!="tmpfs"}
+          ) * 100 < 15
+        for: 10m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Disk alanı azalıyor — {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} üzerinde {{ $labels.mountpoint }}
+            mount point'inde yalnızca %{{ printf "%.1f" $value }} alan kaldı.
+            Log rotasyonu çalışıyor mu kontrol et.
+
+      # ── Kritik Disk ───────────────────────────────────────────────────────
+      - alert: DiskSpaceCritical
+        expr: |
+          (
+            node_filesystem_avail_bytes{mountpoint="/", fstype!="tmpfs"} /
+            node_filesystem_size_bytes{mountpoint="/", fstype!="tmpfs"}
+          ) * 100 < 5
+        for: 5m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "KRİTİK: Disk dolmak üzere — {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} üzerinde {{ $labels.mountpoint }}
+            mount point'inde yalnızca %{{ printf "%.1f" $value }} alan kaldı.
+            Yeni log yazılamıyor, uygulama crash edebilir.
+
+      # ── Disk I/O Yüksek ───────────────────────────────────────────────────
+      - alert: HighDiskIOUtilization
+        expr: |
+          rate(node_disk_io_time_seconds_total[5m]) * 100 > 90
+        for: 10m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Yüksek disk I/O — {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} üzerinde {{ $labels.device }} disk'i
+            son 5 dakika ortalamasında %{{ printf "%.1f" $value }} kullanımda.
+            DB veya log yazma darboğazı olabilir.
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # PROMETHEUS SELF-MONITORING
+  # ════════════════════════════════════════════════════════════════════════════
+  - name: prometheus_health
+    rules:
+
+      # ── Prometheus Scrape Hatası ───────────────────────────────────────────
+      - alert: PrometheusTargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Prometheus target down — {{ $labels.job }}/{{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} (job: {{ $labels.job }}) son 5 dakikadır
+            erişilemiyor. Servis down veya network problemi.
+
+      # ── Prometheus Konfigürasyon Reload Hatası ────────────────────────────
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus konfigürasyon reload başarısız"
+          description: |
+            Prometheus konfigürasyonu son reload'da başarısız oldu.
+            prometheus.yml veya alert_rules.yml dosyasını kontrol et.
+
+      # ── Prometheus TSDB Uyarıları ─────────────────────────────────────────
+      - alert: PrometheusRuleEvaluationSlow
+        expr: prometheus_rule_evaluation_duration_seconds{quantile="0.9"} > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus rule evaluation yavaş"
+          description: |
+            Rule evaluation p90 süresi {{ $value | humanizeDuration }} —
+            Karmaşık query'leri basitleştirmeyi düşün.
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # OBSERVABILITY STACK HEALTH
+  # ELK + Grafana servis sağlığı
+  # ════════════════════════════════════════════════════════════════════════════
+  - name: observability_stack
+    rules:
+
+      # ── Node Exporter Kaybı ───────────────────────────────────────────────
+      - alert: NodeExporterDown
+        expr: up{job="node_exporter"} == 0
+        for: 3m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Node Exporter erişilemiyor"
+          description: |
+            Host metrikleri (CPU/RAM/Disk) toplanamıyor.
+            docker ps | grep node_exporter ile kontrol et.
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # LARAVEL APPLICATION ALERTS (Yön E aktif olunca)
+  # /metrics endpoint entegre edildiğinde bu kurallar devreye girer
+  # ════════════════════════════════════════════════════════════════════════════
+  - name: laravel_application
+    rules:
+
+      # ── HTTP Error Rate ────────────────────────────────────────────────────
+      # 5xx error oranı %5'i aşarsa uyar
+      # Yön E aktif olunca uncomment et:
+      #
+      # - alert: HighHTTPErrorRate
+      #   expr: |
+      #     sum(rate(laravel_http_requests_total{status=~"5.."}[5m])) /
+      #     sum(rate(laravel_http_requests_total[5m])) * 100 > 5
+      #   for: 5m
+      #   labels:
+      #     severity: critical
+      #     team: backend
+      #   annotations:
+      #     summary: "Yüksek HTTP 5xx error oranı"
+      #     description: |
+      #       Son 5 dakikada HTTP error oranı %{{ printf "%.2f" $value }}.
+      #       Eşik: %5
+
+      # ── Yavaş Yanıt Süresi ────────────────────────────────────────────────
+      # p95 yanıt süresi 2 saniyeyi aşarsa uyar
+      #
+      # - alert: SlowResponseTime
+      #   expr: |
+      #     histogram_quantile(0.95,
+      #       sum(rate(laravel_http_request_duration_seconds_bucket[5m]))
+      #       by (le, route)
+      #     ) > 2
+      #   for: 10m
+      #   labels:
+      #     severity: warning
+      #     team: backend
+      #   annotations:
+      #     summary: "Yavaş HTTP yanıt süresi — {{ $labels.route }}"
+      #     description: |
+      #       {{ $labels.route }} için p95 yanıt süresi {{ $value | humanizeDuration }}.
+
+      # ── Queue Birikme ─────────────────────────────────────────────────────
+      # Queue'da bekleyen job sayısı 100'ü aşarsa uyar
+      #
+      # - alert: QueueBacklogHigh
+      #   expr: laravel_queue_pending_jobs > 100
+      #   for: 5m
+      #   labels:
+      #     severity: warning
+      #     team: backend
+      #   annotations:
+      #     summary: "Queue dolmaya başladı"
+      #     description: "Bekleyen {{ $value }} job var."
+
+      # ── Circuit Breaker Açık ──────────────────────────────────────────────
+      #
+      # - alert: CircuitBreakerOpen
+      #   expr: laravel_circuit_breaker_state{state="open"} == 1
+      #   for: 1m
+      #   labels:
+      #     severity: critical
+      #     team: backend
+      #   annotations:
+      #     summary: "Circuit Breaker AÇIK — {{ $labels.service }}"
+      #     description: "{{ $labels.service }} circuit breaker açık. Servis erişilemiyor."
+
+      # ── DB Query Yavaş ────────────────────────────────────────────────────
+      #
+      # - alert: SlowDatabaseQueries
+      #   expr: |
+      #     histogram_quantile(0.95,
+      #       sum(rate(laravel_db_query_duration_seconds_bucket[5m]))
+      #       by (le, connection)
+      #     ) > 1
+      #   for: 10m
+      #   labels:
+      #     severity: warning
+      #     team: backend
+      #   annotations:
+      #     summary: "Yavaş DB query'leri — {{ $labels.connection }}"
+      #     description: "p95 DB query süresi {{ $value | humanizeDuration }}."
+
+      # Placeholder — Yön E aktif olunca bu kural silinecek
+      - record: laravel_app_placeholder
+        expr: vector(1)
+        labels:
+          note: "Yön E aktif edilince bu record rule silinecek"

@@ -1,0 +1,27 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# Kibana 8.17 — Development Konfigürasyonu
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# ÖNEMLİ: Kibana 8.x'te xpack.security.enabled artık Kibana config dosyasında
+# TANIMLI DEĞİLDİR — bu ayar yalnızca Elasticsearch'e aittir.
+# Kibana, ES'teki security durumunu (xpack.security.enabled=false) otomatik algılar.
+#
+server.host: "0.0.0.0"
+server.shutdownTimeout: "5s"
+server.name: "b2b-kibana"
+
+# Elasticsearch bağlantısı — security=false modda token/credentials gerekmez
+elasticsearch.hosts: ["http://elasticsearch:9200"]
+
+# Telemetry kapat
+telemetry.enabled: false
+telemetry.optIn: false
+
+# Monitoring
+monitoring.ui.container.elasticsearch.enabled: true
+
+# Log seviyesi — warn ile gereksiz noise azaltılır
+logging.root.level: warn
+
+# Newsfeed kapat
+newsfeed.enabled: false
