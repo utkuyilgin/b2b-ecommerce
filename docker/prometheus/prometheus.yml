@@ -80,11 +80,48 @@ scrape_configs:
   #   laravel_exceptions_total             → Exceptions by class
   #   laravel_cache_hits_total             → Cache hit counter
   #   laravel_cache_misses_total           → Cache miss counter
+  # ── Laravel Application ───────────────────────────────────────────────────
+  # laravel_nginx container'ı port 80'de dinliyor, Prometheus aynı ağda
+  # olduğu için doğrudan container adıyla ulaşır.
+  # Dış port 8888 → iç port 80
   - job_name: 'laravel_app'
     static_configs:
-      - targets: ['host.docker.internal:8888']
+      - targets: ['laravel_nginx:80']
         labels:
           service: 'laravel'
     metrics_path: '/api/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  # ── Elasticsearch Exporter — ES Cluster + İndeks Metrikleri ─────────────
+  #
+  # Önemli metrikler:
+  #   elasticsearch_cluster_health_status          → 0=green,1=yellow,2=red
+  #   elasticsearch_indices_docs{index}            → İndeks doküman sayısı
+  #   elasticsearch_indices_indexing_index_total   → Toplam indeksleme sayısı
+  #   elasticsearch_indices_search_query_time_seconds → Arama süresi
+  #   elasticsearch_jvm_memory_used_bytes          → JVM heap kullanımı
+  - job_name: 'elasticsearch'
+    static_configs:
+      - targets: ['obs_es_exporter:9114']
+        labels:
+          service: 'elasticsearch'
+    scrape_interval: 30s
+    scrape_timeout: 15s
+
+  # ── RabbitMQ Exporter — Queue Metrikleri ─────────────────────────────────
+  # Queue derinliği, consumer sayısı, publish/deliver rate
+  #
+  # Önemli metrikler:
+  #   rabbitmq_queue_messages          → Queue derinliği (backlog)
+  #   rabbitmq_queue_consumers         → Aktif consumer sayısı
+  #   rabbitmq_queue_messages_ready    → İşlenmeyi bekleyen mesaj sayısı
+  #   rabbitmq_queue_messages_unacked  → Acknowledge bekleyen mesajlar
+  #   rabbitmq_connections             → Toplam bağlantı sayısı
+  - job_name: 'rabbitmq'
+    static_configs:
+      - targets: ['rabbitmq_exporter:9419']
+        labels:
+          service: 'rabbitmq'
     scrape_interval: 15s
     scrape_timeout: 10s

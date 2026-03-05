@@ -1,0 +1,47 @@
+config:
+  target: "http://localhost:8888"
+  processor: "./processor.js"
+  defaults:
+    headers:
+      Content-Type: "application/json"
+      Accept: "application/json"
+  phases:
+    - name: "Mini"
+      duration: 8
+      arrivalRate: 1
+  variables:
+    dealerEmail: "dealer@b2b.test"
+    dealerPassword: "password"
+
+scenarios:
+  - name: "Debug VU"
+    weight: 100
+    beforeScenario: "loginAsDealer"
+    flow:
+      - log: "token={{ token }}"
+      - get:
+          url: "/api/v1/products"
+          qs:
+            per_page: 5
+          headers:
+            Authorization: "Bearer {{ token }}"
+          capture:
+            - json: "$.data[0].id"
+              as: "productId"
+      - log: "productId={{ productId }}"
+      - function: "buildOrderPayload"
+      - log: "PAYLOAD: pid={{ item_product_id }} qty={{ item_qty }}"
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            items:
+              - product_id: "{{ item_product_id }}"
+                quantity: "{{ item_qty }}"
+          capture:
+            - json: "$.data.id"
+              as: "orderId"
+            - json: "$.error.code"
+              as: "errCode"
+      - log: "POST DONE: orderId={{ orderId }} errCode={{ errCode }}"

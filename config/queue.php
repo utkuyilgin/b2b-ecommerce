@@ -89,6 +89,54 @@ return [
             ],
         ],
 
+        // ── RabbitMQ — Asenkron Mesaj Kuyruğu ─────────────────────────────
+        // topic exchange ile routing key bazlı yönlendirme:
+        //   order.created  → invoice.queue + notification.queue
+        //   order.paid     → fulfillment.queue
+        //   order.cancelled→ refund.queue
+        //   order.*        → audit.queue
+        'rabbitmq' => [
+            'driver'   => 'rabbitmq',
+            'queue'    => env('RABBITMQ_QUEUE', 'default'),
+            'connection' => PhpAmqpLib\Connection\AMQPLazyConnection::class,
+            'hosts'    => [
+                [
+                    'host'     => env('RABBITMQ_HOST', '127.0.0.1'),
+                    'port'     => env('RABBITMQ_PORT', 5672),
+                    'user'     => env('RABBITMQ_USER', 'guest'),
+                    'password' => env('RABBITMQ_PASSWORD', 'guest'),
+                    'vhost'    => env('RABBITMQ_VHOST', '/'),
+                ],
+            ],
+            'options' => [
+                'ssl_options' => [
+                    'cafile'      => env('RABBITMQ_SSL_CAFILE', null),
+                    'local_cert'  => env('RABBITMQ_SSL_LOCALCERT', null),
+                    'local_key'   => env('RABBITMQ_SSL_LOCALKEY', null),
+                    'verify_peer' => env('RABBITMQ_SSL_VERIFY_PEER', true),
+                    'passphrase'  => env('RABBITMQ_SSL_PASSPHRASE', null),
+                ],
+                'queue' => [
+                    // Her queue için Dead Letter Exchange tanımı
+                    'exchange'              => env('RABBITMQ_EXCHANGE', 'b2b.events'),
+                    'exchange_type'         => env('RABBITMQ_EXCHANGE_TYPE', 'topic'),
+                    // '%s' → queue adı routing key olarak kullanılır
+                    // Örn: dispatch()->onQueue('invoice.queue') → routing key = 'invoice.queue'
+                    'exchange_routing_key'  => '%s',
+                    'prioritize_delayed'    => false,
+                    'queue_max_priority'    => null,
+                    'quorum'                => false,
+                    // DLQ: başarısız mesajlar b2b.failed exchange'e yönlenir
+                    'deadletter_exchange'         => 'b2b.failed',
+                    'deadletter_routing_key'      => null,
+                    'max_length'            => null,
+                    'max_length_bytes'      => null,
+                ],
+            ],
+            // Circuit breaker: RabbitMQ düşünce database driver'a fallback
+            'worker' => VladimirYuldashev\LaravelQueueRabbitMQ\Queue\RabbitMQQueue::class,
+        ],
+
     ],
 
     /*

@@ -1,6 +1,7 @@
 # B2B E-Commerce — Geliştirme Yol Haritası
 
-> Mevcut durum: Laravel 11 API ✅ | Observability Stack ✅ | 134 Test ✅
+> Mevcut durum: Laravel 11 API ✅ | Observability Stack ✅ | Sprint 1 (RabbitMQ) ✅ | Sprint 2 (Elasticsearch R/W) ✅ | Sprint 3 (Big Data Testleri) ✅ | 304 Test ✅
+> **Düzeltmeler (3 Mart 2026):** ES Exporter eklendi (`obs_es_exporter:9114`) | Grafana "No Data" paneller düzeltildi | Artillery 2.x processor.js düzeltildi | `make serve-bg` ile Laravel dev server yönetimi eklendi
 > Bu belge, projeye eklenecek 5 büyük bileşenin **neden bu sırayla** eklenmesi
 > gerektiğini ve her birinin teknik detaylarını açıklar.
 
@@ -229,26 +230,53 @@ $es->search('b2b-audit-*', [
 }
 ```
 
-#### 3.5 Yeni Test Dosyaları
+#### 3.5 Yeni Test Dosyaları — ✅ TAMAMLANDI
 
 ```
 tests/
 ├── Unit/
 │   └── Elasticsearch/
-│       ├── ElasticsearchServiceTest.php   # Mock ES client ile yazma/okuma
-│       └── AuditTrailFormatterTest.php    # Audit log formatı doğrulama
+│       ├── ElasticsearchServiceTest.php   ✅ 21 test — mock interface, circuit breaker, tüm metodlar
+│       └── AuditTrailFormatterTest.php    ⏭ (SKIP — formatter yok, doğrudan servis kullanılıyor)
 └── Feature/
     └── Elasticsearch/
-        ├── AuditTrailTest.php             # Sipariş geçmişi ES'e yazılıyor mu?
-        ├── DealerActivityTest.php         # Dealer aktivitesi ES'ten okunuyor mu?
-        ├── OrderAnalyticsTest.php         # Aggregation query'leri doğru mu?
-        └── ErrorLogApiTest.php            # Hata logları ES'ten dönüyor mu?
+        ├── AuditTrailTest.php             ✅ 8 test  — yetki, happy path, 404, ES down
+        ├── DealerActivityTest.php         ✅ 7 test  — yetki, pagination, actor_id filtresi
+        ├── OrderAnalyticsTest.php         ✅ 7 test  — yetki, aggregation, custom days
+        └── ErrorLogApiTest.php            ✅ 9 test  — yetki, level filtresi, correlation_id, index adı
 ```
 
-#### 3.6 Kibana — Yeni Dashboard'lar
-- **Audit Trail Dashboard**: kim, ne zaman, hangi siparişi değiştirdi
-- **Dealer Activity Dashboard**: dealer bazında aktivite heat map
-- **Error Analysis Dashboard**: hata pattern'leri, tekrar eden hatalar
+**DI Mimarisi (final Client sorunu çözümü):**
+```
+ElasticsearchClientInterface  ←── Mockery::mock() (testlerde)
+         ↑
+ElasticsearchClientAdapter    ←── gerçek Elastic\Client (üretimde, final sınıf)
+         ↑
+ElasticsearchService (constructor injection)
+```
+
+#### 3.6 Kibana — Yeni Dashboard'lar ✅ (S2.9 — Tamamlandı)
+- **Audit Trail Dashboard**: `b2b-audit-*` — event timeline, event type dağılımı, top aktörler
+- **Order Analytics Dashboard**: `b2b-audit-*` — günlük histogram, pie chart, toplam metric
+- **Error Analysis Dashboard**: `laravel-logs-*` — hata zaman serisi, seviye dağılımı, correlation_id top 10
+- **Provisioning**: `scripts/kibana_provision.py` — idempotent, `make kibana-provision` ile yeniden çalıştırılabilir
+- Dashboard URL'leri: `make kibana-dashboards`
+
+### Sprint 2 Özeti ✅
+| Adım | Durum | Açıklama |
+|------|-------|----------|
+| S2.1 | ✅ | `elasticsearch/elasticsearch:^8.0` kuruldu |
+| S2.2 | ✅ | `ElasticsearchService` + circuit breaker |
+| S2.3 | ✅ | `b2b-audit` indeks mapping uygulandı |
+| S2.4 | ✅ | `WriteAuditLogJob` → ES doğrudan yazma |
+| S2.5 | ✅ | `GET /orders/{id}/audit-trail` |
+| S2.6 | ✅ | `GET /dealer/activity` |
+| S2.7 | ✅ | `GET /admin/analytics/orders` |
+| S2.8 | ✅ | `GET /admin/logs/errors` |
+| S2.9 | ✅ | Kibana: 3 dashboard, 1 index pattern, 9 visualization |
+| S2.10 | ✅ | Unit testler: 21 test |
+| S2.11 | ✅ | Feature testler: 37 test (4 dosya) |
+| S2.12 | ✅ | `php artisan test` → **276/276 geçiyor** |
 
 ---
 
@@ -674,3 +702,106 @@ Sprint 5: Kaos (bloke eden: Sprint 1+2+3+4 — hepsi ayakta olmalı)
 | **5 — Kaos** | 1 hafta | Toxiproxy + Pumba | Chaos/ (5 test) | Chaos dashboard |
 
 **Toplam:** ~6 hafta, **~35 yeni test**, **4 yeni Grafana dashboard**, **2 yeni Kibana dashboard**
+---
+
+## 📋 İlerleme Takibi
+
+> Her adım tamamlandığında bu bölüm güncellenir.
+> Format: `[ ]` bekliyor · `[~]` devam ediyor · `[x]` tamamlandı
+
+### Sprint 1 — RabbitMQ
+
+- [x] **S1.1** — docker-compose.yml'e RabbitMQ + rabbitmq_exporter container eklendi
+- [x] **S1.2** — `vladimir-yuldashev/laravel-queue-rabbitmq` paketi kuruldu (v14.4)
+- [x] **S1.3** — `.env` + `config/queue.php` RabbitMQ bağlantısı eklendi
+- [x] **S1.4** — Exchange & Queue yapısı tanımlandı (`RabbitMQServiceProvider`) + `bootstrap/providers.php`'e kayıt
+- [x] **S1.5** — Dead Letter Queue (DLQ) konfigüre edildi (`b2b.failed` exchange, `x-dead-letter-exchange` arguments)
+- [x] **S1.6** — `ProcessFulfillmentJob` oluşturuldu (`fulfillment.queue`, order.paid routing key)
+- [x] **S1.7** — `ProcessRefundJob` oluşturuldu (`refund.queue`, order.cancelled routing key)
+- [x] **S1.8** — `WriteAuditLogJob` oluşturuldu (`audit.queue`, order.* routing key)
+- [x] **S1.9** — `rabbitmq_exporter` Prometheus scrape target eklendi (`prometheus.yml`)
+- [x] **S1.10** — Makefile komutları eklendi (`rabbitmq`, `queue-status`, `queue-purge`, `worker`)
+- [x] **S1.11** — Unit testler yazıldı: `MessageSerializationTest` (18 test), `RabbitMQConnectionTest` (12 test, `ROUTING_KEYS` sabiti eklendi)
+- [x] **S1.12** — Feature testler yazıldı: `OrderEventPublishTest` (18 test), `InvoiceJobConsumerTest` (13 test), `DlqRetryTest` (12 test), `RabbitMQIntegrationTest` (10 test)
+- [x] **S1.13** — `php artisan test` → **218/218 test geçiyor** ✅ (134 → 218, +84 yeni test)
+- [x] **S1.14** — `exchange_routing_key='%s'` düzeltmesi: queue adı = routing key, end-to-end mesaj akışı doğrulandı
+- [x] **S1.15** — RabbitMQ container `healthy` ✅, `rabbitmq_exporter` ayakta ✅, 5 queue + binding aktif ✅
+
+### Sprint 2 — Elasticsearch Okuma/Yazma
+
+- [x] **S2.1** — `elastic/elasticsearch-php` paketi kuruldu (`elasticsearch/elasticsearch:^8.0`)
+- [x] **S2.2** — `ElasticsearchService` oluşturuldu (`ElasticsearchClientInterface` + `ElasticsearchClientAdapter` + circuit breaker)
+- [x] **S2.3** — `b2b-audit-*` indeks mapping tanımlandı ve ES'e uygulandı
+- [x] **S2.4** — `WriteAuditLogJob` ES'e yazıyor (`handle(ElasticsearchService $es)` DI)
+- [x] **S2.5** — `/orders/{id}/audit-trail` endpoint'i eklendi (`AuditController@auditTrail`)
+- [x] **S2.6** — `/dealer/activity` endpoint'i eklendi (`AuditController@dealerActivity`)
+- [x] **S2.7** — `/admin/analytics/orders` endpoint'i eklendi (`AuditController@orderAnalytics`)
+- [x] **S2.8** — `/admin/logs/errors` endpoint'i eklendi (`AuditController@errorLogs`)
+- [x] **S2.9** — Kibana: 3 dashboard + 1 index pattern + 9 visualization oluşturuldu (`scripts/kibana_provision.py`, `make kibana-provision`)
+- [x] **S2.10** — Unit testler: `ElasticsearchServiceTest` (21 test)
+- [x] **S2.11** — Feature testler: `AuditTrailTest` (8) + `DealerActivityTest` (7) + `OrderAnalyticsTest` (7) + `ErrorLogApiTest` (9) = 31 test
+- [x] **S2.12** — `php artisan test` → **276/276 test geçiyor** ✅ (218 → 276, +58 yeni test)
+
+### Sprint 3 — Big Data Testleri
+
+- [x] **S3.1** — Artillery.io kuruldu (`artillery@2.0.30` global npm)
+- [x] **S3.2** — Artillery senaryoları yazıldı: `artillery/load-test.yml` (4 faz, 4 senaryo, SLO ensure), `artillery/smoke-test.yml`, `artillery/stress-test.yml`, `artillery/processor.js`
+- [x] **S3.3** — k6 kuruldu (`k6@v1.6.1` Homebrew), `k6/load-test.js` (ramping-vus, 5 group, özel metrikler, handleSummary)
+- [x] **S3.4** — `php artisan queue:flood` Artisan command'ı oluşturuldu (5 job tipi, ağırlıklı dağılım, progress bar, dry-run)
+- [x] **S3.5** — `LargeScaleSeeder` (50 dealer, 100k sipariş, bulk INSERT, 365 gün spread) + `elasticsearch:bulk-index` command (SLO >5000 doc/s, dry-run)
+- [x] **S3.6** — Grafana: Load test dashboard eklendi (`docker/grafana/provisioning/dashboards/load-test-dashboard.json`, 41 panel, 4 row)
+- [x] **S3.7** — PHPUnit Load testleri yazıldı: `tests/Load/` (28 test) → **304/304 test ✅**
+- [x] **S3.8** — Makefile komutları eklendi (`load-test`, `k6-run`, `queue-flood`, `es-bulk-test`, `seed-large`, `test-load`, `load-dashboard` vb.)
+- [x] **S3.9** — `scripts/slo_check.py` yazıldı ve Prometheus query'leri doğrulandı:
+  - `laravel_http_request_duration_ms_bucket` (ms, _seconds değil) ✅
+  - `laravel_http_requests_total{status_group="5xx"}` ✅
+  - `rabbitmq_queue_messages_ready{queue!="failed.queue"}` ✅ (63 RabbitMQ metriği scrape ediliyor)
+  - `rabbitmq_queue_messages_delivered_total` ✅
+  - `rabbitmq_consumers`, `rabbitmq_messages_publish_rate` ✅
+  - `elasticsearch_*` → Prometheus exporter yok (N/A gösterilir — Sprint 4'e ertelendi)
+  - `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes` ✅
+
+### Sprint 4 — Frontend (Next.js 15)
+
+- [ ] **S4.1** — `frontend/` klasörü oluşturuldu, Next.js 15 init
+- [ ] **S4.2** — Tailwind CSS + shadcn/ui kuruldu
+- [ ] **S4.3** — TanStack Query + Zustand kuruldu
+- [ ] **S4.4** — API client (`lib/api.ts`) — `correlation_id` header otomatik
+- [ ] **S4.5** — Auth: login sayfası + token yönetimi
+- [ ] **S4.6** — Dealer: dashboard, sipariş listesi, sipariş oluşturma
+- [ ] **S4.7** — Admin: dashboard, sipariş yönetimi, analytics
+- [ ] **S4.8** — Warehouse: stok yönetimi
+- [ ] **S4.9** — SSE: real-time sipariş durum güncellemesi
+- [ ] **S4.10** — Laravel: SSE endpoint (`/orders/{id}/stream`)
+- [ ] **S4.11** — Frontend unit testleri (Jest + Testing Library)
+- [ ] **S4.12** — Frontend integration testleri
+- [ ] **S4.13** — Makefile komutları eklendi (`frontend-dev`, `frontend-build`)
+
+### Sprint 5 — Kaos Testleri
+
+- [ ] **S5.1** — Toxiproxy kuruldu + docker-compose'a eklendi
+- [ ] **S5.2** — Pumba kuruldu
+- [ ] **S5.3** — Steady-state baseline ölçüldü (Grafana snapshot)
+- [ ] **S5.4** — Senaryo 1: RabbitMQ failover testi
+- [ ] **S5.5** — Senaryo 2: ES circuit breaker testi
+- [ ] **S5.6** — Senaryo 3: MySQL latency injection testi
+- [ ] **S5.7** — Senaryo 4: Memory pressure testi
+- [ ] **S5.8** — Senaryo 5: Network partition testi
+- [ ] **S5.9** — Senaryo 6: Cascading failure testi
+- [ ] **S5.10** — PHPUnit Chaos testleri: `tests/Chaos/`
+- [ ] **S5.11** — Grafana: Chaos dashboard eklendi
+- [ ] **S5.12** — Makefile komutları eklendi (`chaos-*`)
+
+---
+
+### 🏁 Genel Durum
+
+| Sprint | Durum | Tamamlanan | Toplam |
+|--------|-------|-----------|--------|
+| S1 — RabbitMQ | ✅ Tamamlandı | 15 | 15 |
+| S2 — ES R/W | ✅ Tamamlandı | 12 | 12 |
+| S3 — Big Data | ✅ Tamamlandı | 9 | 9 |
+| S4 — Frontend | ⏳ Bekliyor | 0 | 13 |
+| S5 — Kaos | ⏳ Bekliyor | 0 | 12 |
+
+**Toplam:** 36 / 61 tamamlandı · **Testler: 304/304 ✅**

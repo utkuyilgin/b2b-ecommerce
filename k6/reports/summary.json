@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-03-03T17:25:57.786Z",
+  "sprint": "Sprint 3 — Big Data Tests",
+  "slo": {
+    "p95_http_ms": "226.75",
+    "p95_order_ms": "40.40",
+    "error_rate_pct": "23.369",
+    "orders_created": 4,
+    "total_requests": 1027,
+    "rps_avg": "8.31"
+  },
+  "thresholds_passed": {}
+}

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Inventory\Models;
 
+use Database\Factories\StockFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Stock extends Model
 {
     use HasFactory;
+
     public $timestamps = true;
 
     const CREATED_AT = null;
@@ -20,6 +22,11 @@ class Stock extends Model
         'quantity' => 'integer',
         'reserved' => 'integer',
     ];
+
+    protected static function newFactory(): StockFactory
+    {
+        return StockFactory::new();
+    }
 
     public function product(): BelongsTo
     {

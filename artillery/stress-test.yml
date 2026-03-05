@@ -1,0 +1,97 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Artillery Stres Testi — Sprint 3 / S3.2
+# Yüksek yük: 10 dakika, 100 RPS'ye kadar ramp
+# Kullanım: make load-test-stress
+# ─────────────────────────────────────────────────────────────────────────────
+config:
+  target: "http://localhost:8888"
+  processor: "./processor.js"
+
+  defaults:
+    headers:
+      Content-Type: "application/json"
+      Accept: "application/json"
+    timeout: 15
+
+  phases:
+    - name: "Ramp-up"
+      duration: 120
+      arrivalRate: 10
+      rampTo: 100
+
+    - name: "Max Load"
+      duration: 300
+      arrivalRate: 100
+
+    - name: "Spike"
+      duration: 60
+      arrivalRate: 200
+
+    - name: "Recovery"
+      duration: 120
+      arrivalRate: 10
+
+  ensure:
+    p99: 2000
+    p95: 1000
+    maxErrorRate: 5
+
+  variables:
+    adminEmail: "admin@b2b.test"
+    adminPassword: "password"
+    dealerEmail: "dealer@b2b.test"
+    dealerPassword: "password"
+
+scenarios:
+  - name: "Stres — Tam Döngü"
+    weight: 60
+    beforeScenario: "loginAsDealer"
+    flow:
+      - get:
+          url: "/api/v1/products"
+          qs:
+            per_page: 20
+          headers:
+            Authorization: "Bearer {{ token }}"
+          capture:
+            - json: "$.data[0].id"
+              as: "productId"
+
+      - function: "buildOrderPayload"
+
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            items:
+              - product_id: "{{ item_product_id }}"
+                quantity: "{{ item_qty }}"
+          capture:
+            - json: "$.data.id"
+              as: "orderId"
+
+      - function: "ensureOrderId"
+
+      - get:
+          url: "/api/v1/orders/{{ orderId }}"
+          headers:
+            Authorization: "Bearer {{ token }}"
+
+  - name: "Stres — Sadece Okuma"
+    weight: 40
+    beforeScenario: "loginAsAdmin"
+    flow:
+      - get:
+          url: "/api/v1/orders"
+          qs:
+            per_page: 100
+          headers:
+            Authorization: "Bearer {{ token }}"
+
+      - get:
+          url: "/api/v1/products"
+          qs:
+            per_page: 100
+          headers:
+            Authorization: "Bearer {{ token }}"

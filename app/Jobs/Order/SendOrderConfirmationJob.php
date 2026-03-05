@@ -22,6 +22,7 @@ class SendOrderConfirmationJob implements ShouldQueue
     public function __construct(
         public readonly int $orderId,
     ) {
+        $this->queue = 'notification.queue';
         $this->captureContext();
     }
 

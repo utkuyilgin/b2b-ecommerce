@@ -2,7 +2,17 @@
 # Sipariş oluştur → order_result.py ile Kibana linki göster
 # Kullanım: bash scripts/do_order.sh [fail]
 
-API="http://localhost:8888/api/v1"
+# Port önceliği: 8888 (Docker Nginx) > 8000 (artisan serve) > MAMP
+if curl -sf --max-time 2 "http://localhost:8888/api/metrics" -o /dev/null 2>/dev/null; then
+    BASE="http://localhost:8888"
+elif lsof -nP -iTCP:8000 -sTCP:LISTEN 2>/dev/null | grep -q php; then
+    BASE="http://localhost:8000"
+else
+    BASE="http://localhost:8888"
+fi
+API="${BASE}/api/v1"
+echo "(API: $API)"
+
 FAIL=${1:-""}
 
 echo ""

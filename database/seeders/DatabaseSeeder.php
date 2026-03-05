@@ -25,11 +25,13 @@ class DatabaseSeeder extends Seeder
         // ── Dealer ────────────────────────────────────────────────────────────
         $dealer = Dealer::firstOrCreate(['tax_number' => '1234567890'], [
             'name'         => 'Demo Bayi A.Ş.',
-            'credit_limit' => 50000.00,
+            'credit_limit' => 999999.00,
             'used_credit'  => 0,
             'price_group'  => 'premium',
             'status'       => 'active',
         ]);
+        // Her seed çalışmasında used_credit'i sıfırla (yük testleri tüketebilir)
+        $dealer->update(['used_credit' => 0, 'credit_limit' => 999999.00]);
 
         $vipDealer = Dealer::firstOrCreate(['tax_number' => '9876543210'], [
             'name'         => 'VIP Bayi Ltd.',
@@ -97,10 +99,11 @@ class DatabaseSeeder extends Seeder
 
             $product = Product::firstOrCreate(['sku' => $pd['sku']], $pd);
 
-            Stock::firstOrCreate(['product_id' => $product->id], [
-                'quantity' => $qty,
-                'reserved' => 0,
-            ]);
+            // Her seed çalışmasında stoku sıfırla (yük testleri reserved biriktirebilir)
+            Stock::updateOrCreate(
+                ['product_id' => $product->id],
+                ['quantity' => $qty, 'reserved' => 0]
+            );
 
             // Premium ve VIP fiyat grupları
             ProductPriceGroup::firstOrCreate(

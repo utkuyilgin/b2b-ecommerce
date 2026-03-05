@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AuditController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\DealerController;
@@ -46,10 +47,12 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         // Orders
         Route::get('orders',               [OrderController::class, 'index']);
-        Route::get('orders/{id}',         [OrderController::class, 'show']);
-        Route::post('orders',             [OrderController::class, 'store'])->middleware('role:dealer');
-        Route::patch('orders/{id}/status',[OrderController::class, 'updateStatus'])->middleware('role:admin,super_admin');
-        Route::post('orders/{id}/cancel', [OrderController::class, 'cancel']);
+        Route::get('orders/{id}',          [OrderController::class, 'show']);
+        Route::post('orders',              [OrderController::class, 'store'])->middleware('role:dealer');
+        Route::patch('orders/{id}/status', [OrderController::class, 'updateStatus'])->middleware('role:admin,super_admin');
+        Route::post('orders/{id}/cancel',  [OrderController::class, 'cancel']);
+        // S2.5 — Audit trail
+        Route::get('orders/{id}/audit-trail', [AuditController::class, 'orderAuditTrail'])->middleware('role:admin,super_admin');
 
         // Payments
         Route::post('orders/{id}/pay', [PaymentController::class, 'process']);
@@ -58,18 +61,24 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::middleware('role:dealer')->group(function () {
             Route::get('dealer/dashboard', [DealerController::class, 'dashboard']);
             Route::get('dealer/credit',    [DealerController::class, 'credit']);
+            // S2.6 — Dealer activity
+            Route::get('dealer/activity',  [AuditController::class, 'dealerActivity']);
         });
 
         // Inventory
         Route::middleware('role:warehouse,admin,super_admin')->group(function () {
-            Route::get('inventory',                          [InventoryController::class, 'index']);
+            Route::get('inventory',              [InventoryController::class, 'index']);
             Route::patch('inventory/{id}/stock', [InventoryController::class, 'updateStock']);
         });
 
-        // Reports
+        // Reports + Admin analytics
         Route::middleware('role:admin,super_admin')->group(function () {
-            Route::get('reports/sales',   [ReportController::class, 'sales']);
-            Route::get('reports/dealers', [ReportController::class, 'dealers']);
+            Route::get('reports/sales',           [ReportController::class, 'sales']);
+            Route::get('reports/dealers',         [ReportController::class, 'dealers']);
+            // S2.7 — Order analytics (ES aggregation)
+            Route::get('admin/analytics/orders',  [AuditController::class, 'orderAnalytics']);
+            // S2.8 — Error logs (ES)
+            Route::get('admin/logs/errors',       [AuditController::class, 'errorLogs']);
         });
 
         // Simülasyon Paneli — sadece local/staging

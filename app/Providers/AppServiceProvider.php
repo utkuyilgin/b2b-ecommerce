@@ -7,6 +7,7 @@ use App\Application\Commands\Payment\ProcessPaymentHandler;
 use App\Events\Order\OrderCreated;
 use App\Events\Order\OrderStatusChanged;
 use App\Events\Order\OrderCancelled;
+use App\Events\Order\OrderPaid;
 use App\Events\Payment\PaymentProcessed;
 use App\Infrastructure\Repositories\Contracts\DealerRepositoryInterface;
 use App\Infrastructure\Repositories\Contracts\OrderRepositoryInterface;
@@ -20,6 +21,9 @@ use App\Infrastructure\Services\Payment\MockPaymentGateway;
 use App\Infrastructure\Services\Payment\PaymentGatewayInterface;
 use App\Jobs\Order\GenerateInvoiceJob;
 use App\Jobs\Order\SendOrderConfirmationJob;
+use App\Jobs\Order\ProcessFulfillmentJob;
+use App\Jobs\Order\ProcessRefundJob;
+use App\Jobs\Order\WriteAuditLogJob;
 use App\Listeners\Order\NotifyDealerOnStatusChange;
 use App\Listeners\Payment\UpdateOrderOnPaymentProcessed;
 use App\Metrics\MetricsCollector;
@@ -66,17 +70,65 @@ class AppServiceProvider extends ServiceProvider
     {
         // ── Event → Listener Mapping ──────────────────────────────────────────
         //
-        // OrderCreated  → [GenerateInvoiceJob, SendOrderConfirmationJob]
-        // OrderStatusChanged → NotifyDealerOnStatusChange
-        // OrderCancelled     → NotifyDealerOnStatusChange (iptal bildirimi)
-        // PaymentProcessed   → UpdateOrderOnPaymentProcessed
+        // OrderCreated        → [GenerateInvoiceJob, SendOrderConfirmationJob, WriteAuditLogJob]
+        // OrderPaid           → [ProcessFulfillmentJob, WriteAuditLogJob]
+        // OrderCancelled      → [ProcessRefundJob, NotifyDealerOnStatusChange, WriteAuditLogJob]
+        // OrderStatusChanged  → [NotifyDealerOnStatusChange, WriteAuditLogJob]
+        // PaymentProcessed    → UpdateOrderOnPaymentProcessed
         //
         Event::listen(OrderCreated::class, function (OrderCreated $event) {
             GenerateInvoiceJob::dispatch($event->order->id)
-                ->onQueue('high');
+                ->onQueue('invoice.queue');
 
             SendOrderConfirmationJob::dispatch($event->order->id)
-                ->onQueue('default');
+                ->onQueue('notification.queue');
+
+            WriteAuditLogJob::dispatch(
+                eventType:  'order.created',
+                entityType: 'order',
+                entityId:   $event->order->id,
+                actorId:    $event->order->dealer_id,
+                payload:    ['order_number' => $event->order->order_number],
+            )->onQueue('audit.queue');
+        });
+
+        Event::listen(OrderPaid::class, function (OrderPaid $event) {
+            ProcessFulfillmentJob::dispatch($event->order->id, $event->transactionId)
+                ->onQueue('fulfillment.queue');
+
+            WriteAuditLogJob::dispatch(
+                eventType:  'order.paid',
+                entityType: 'order',
+                entityId:   $event->order->id,
+                actorId:    $event->order->dealer_id,
+                payload:    ['transaction_id' => $event->transactionId],
+            )->onQueue('audit.queue');
+        });
+
+        Event::listen(OrderCancelled::class, function (OrderCancelled $event) {
+            ProcessRefundJob::dispatch($event->order->id, $event->reason)
+                ->onQueue('refund.queue');
+
+            WriteAuditLogJob::dispatch(
+                eventType:  'order.cancelled',
+                entityType: 'order',
+                entityId:   $event->order->id,
+                actorId:    $event->order->dealer_id,
+                payload:    ['reason' => $event->reason],
+            )->onQueue('audit.queue');
+        });
+
+        Event::listen(OrderStatusChanged::class, function (OrderStatusChanged $event) {
+            WriteAuditLogJob::dispatch(
+                eventType:  'order.status_changed',
+                entityType: 'order',
+                entityId:   $event->order->id,
+                actorId:    $event->order->dealer_id,
+                payload:    [
+                    'from_status' => $event->fromStatus,
+                    'to_status'   => $event->toStatus,
+                ],
+            )->onQueue('audit.queue');
         });
 
         Event::listen(OrderStatusChanged::class, NotifyDealerOnStatusChange::class);

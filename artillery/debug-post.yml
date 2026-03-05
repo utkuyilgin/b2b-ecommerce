@@ -1,0 +1,49 @@
+config:
+  target: "http://localhost:8888"
+  processor: "./processor.js"
+  defaults:
+    headers:
+      Content-Type: "application/json"
+      Accept: "application/json"
+  phases:
+    - name: "Debug"
+      duration: 5
+      arrivalRate: 1
+  variables:
+    dealerEmail: "dealer@b2b.test"
+    dealerPassword: "password"
+
+scenarios:
+  # Test 1: function adımı OLMADAN doğrudan POST — function sorunu mu?
+  - name: "Direct POST (no function)"
+    weight: 50
+    beforeScenario: "loginAsDealer"
+    flow:
+      - log: "=== DIRECT POST ==="
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            items:
+              - product_id: 6
+                quantity: 1
+      - log: "=== DIRECT POST DONE ==="
+
+  # Test 2: function adımı ile POST
+  - name: "POST with function"
+    weight: 50
+    beforeScenario: "loginAsDealer"
+    flow:
+      - log: "=== FUNCTION POST ==="
+      - function: "buildOrderPayload"
+      - log: "after function: pid={{ item_product_id }}"
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            items:
+              - product_id: "{{ item_product_id }}"
+                quantity: "{{ item_qty }}"
+      - log: "=== FUNCTION POST DONE ==="

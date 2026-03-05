@@ -20,8 +20,11 @@ class DispatchOrderJobs
         $command->dealer->useCredit((float) $order->total_amount);
 
         // Job'ları kuyruğa at
-        GenerateInvoiceJob::dispatch($order->id)->onQueue('low');
-        SendOrderConfirmationJob::dispatch($order->id)->onQueue('low');
+        // Not: onQueue() çağrılmaz — her Job constructor'ında $this->queue zaten
+        // doğru RabbitMQ queue adına set edilmiştir (invoice.queue, notification.queue).
+        // onQueue('low') ile override edilirse mesajlar kaybolur (binding yok).
+        GenerateInvoiceJob::dispatch($order->id);
+        SendOrderConfirmationJob::dispatch($order->id);
 
         return $next($command);
     }

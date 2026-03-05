@@ -23,6 +23,7 @@ class GenerateInvoiceJob implements ShouldQueue
     public function __construct(
         public readonly int $orderId,
     ) {
+        $this->queue = 'invoice.queue';
         $this->captureContext();
     }
 
@@ -35,7 +36,13 @@ class GenerateInvoiceJob implements ShouldQueue
         try {
             $order = Order::with(['items.product', 'dealer', 'payment'])->findOrFail($this->orderId);
 
-            $invoiceNumber = sprintf('INV-%s-%06d', date('Y'), $order->id);
+            // Daha önce fatura oluşturulduysa idempotent davran
+            if (Invoice::where('order_id', $order->id)->exists()) {
+                Log::info('invoice.generation.skipped', ['order_id' => $this->orderId, 'reason' => 'already_exists']);
+                return;
+            }
+
+            $invoiceNumber = sprintf('INV-%s-%06d-%s', date('Y'), $order->id, substr(microtime(false), 2, 4));
 
             Invoice::create([
                 'order_id'       => $order->id,

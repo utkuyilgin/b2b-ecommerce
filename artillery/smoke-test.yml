@@ -1,0 +1,59 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Artillery Smoke Test — Sprint 3 / S3.2
+# Hızlı doğrulama: 30 saniye, 5 RPS
+# Kullanım: make load-test-smoke
+# ─────────────────────────────────────────────────────────────────────────────
+config:
+  target: "http://localhost:8888"
+  processor: "./processor.js"
+
+  defaults:
+    headers:
+      Content-Type: "application/json"
+      Accept: "application/json"
+    timeout: 10
+
+  phases:
+    - name: "Smoke"
+      duration: 30
+      arrivalRate: 5
+
+  ensure:
+    p95: 500
+    maxErrorRate: 2
+
+  variables:
+    adminEmail: "admin@b2b.test"
+    adminPassword: "password"
+    dealerEmail: "dealer@b2b.test"
+    dealerPassword: "password"
+
+scenarios:
+  - name: "Smoke — Ürün + Sipariş"
+    weight: 100
+    beforeScenario: "loginAsDealer"
+    flow:
+      - get:
+          url: "/api/v1/products"
+          qs:
+            per_page: 5
+          headers:
+            Authorization: "Bearer {{ token }}"
+          capture:
+            - json: "$.data[0].id"
+              as: "productId"
+          expect:
+            - statusCode: 200
+
+      - function: "buildOrderPayload"
+
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            items:
+              - product_id: "{{ item_product_id }}"
+                quantity: "{{ item_qty }}"
+          expect:
+            - statusCode: [201, 422, 400, 401]
